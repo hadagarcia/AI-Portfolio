@@ -1,5 +1,5 @@
 .env
-Some Info.txt
+app.log.jsonl
 __pycache__/
 *.pyc
 .venv/

@@ -12,6 +12,11 @@ import json
 import sys
 from typing import Literal
 
+import time
+import logging
+from log_setup import get_logger, log_event
+log = get_logger()
+
 import anthropic
 from pydantic import BaseModel, Field, ValidationError 
 from dotenv import load_dotenv
@@ -76,9 +81,10 @@ TOOL = {
 }
 
 
-def analyze_brief(text: str, retries: int = 1) -> Analysis:
+def analyze_brief(text: str, retries: int = 1, job_id: str | None = None) -> Analysis:
     last_error = None
-    for _ in range(retries + 1):
+    for attempt in range(retries + 1):
+        t0 = time.perf_counter()
         resp = client.messages.create(
             model=MODEL,
             max_tokens=1500,
@@ -87,14 +93,22 @@ def analyze_brief(text: str, retries: int = 1) -> Analysis:
             tool_choice={"type": "auto"},
             messages=[{"role": "user", "content": f"<brief>\n{text}\n</brief>"}],
         )
+        log_event(log, "llm_call", job_id=job_id, model=MODEL, attempt=attempt,
+                  latency_s=round(time.perf_counter() - t0, 2),
+                  input_tokens=resp.usage.input_tokens,
+                  output_tokens=resp.usage.output_tokens,
+                  stop_reason=resp.stop_reason)
+        
         block = next((b for b in resp.content if b.type == "tool_use"), None)
         if block is None:
             last_error = ValueError("Model did not call submit_analysis")
+            log_event(log, "no_tool_call", logging.WARNING, job_id=job_id, attempt=attempt)
             continue
         try:
             return Analysis.model_validate(block.input)
         except ValidationError as err:
             last_error = err  # retry once, then give up loudly
+            log_event(log, "validation_failed", logging.WARNING, job_id=job_id, attempt=attempt, error=str(err)[:300])
     raise last_error
 
 N_RUNS = 3
