@@ -22,7 +22,7 @@ flowchart LR
     end
 
     Agent <--> Claude["Claude API<br/>tool use"]
-    Gate -. planned .-> Tools["WordPress / Google Drive<br/>via MCP or n8n"]
+    Gate --> Tools["WordPress / Google Drive<br/>via MCP or n8n"]
     Eval["Eval suite<br/>eval_briefs.json"] -. tests .-> Agent
     Service --> Logs["app.log.jsonl<br/>structured logs"]
 ```
@@ -126,12 +126,12 @@ How to read that number honestly:
 | Done | Planned |
 |---|---|
 | `/brief` command with acknowledge-then-work pattern | Persistent job storage (SQLite) |
-| Structured, validated analysis with retry | Real write action on approve: WordPress draft page |
+| Structured, validated analysis with retry |  |
 | Approval buttons with allowlist and idempotency | Google Drive brief input |
 | Prompt-injection flagging and output escaping | MCP server for WordPress (and n8n comparison) |
 | Eval dataset with repeat runs | Held-out eval cases and a stricter scorer |
 | Structured logging with latency and token counts | Prompts moved to versioned files, run history in `runs.jsonl` |
-| | Cost tracking, deployment, and testing with real users |
+| Real write action on approve: WordPress draft page | Cost tracking, deployment, and testing with real users |
 
 ## Known limitations
 

@@ -1,0 +1,36 @@
+# LOCAL DEVELOPMENT ONLY. Do not expose this to the internet or reuse these passwords.
+# Start:  docker compose up -d      Open: http://localhost:8080
+# Stop:   docker compose down       (add -v to also delete the site's data)
+services:
+  db:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: wordpress
+      MYSQL_USER: wp
+      MYSQL_PASSWORD: wp-dev-only
+      MYSQL_RANDOM_ROOT_PASSWORD: "1"
+    volumes:
+      - db_data:/var/lib/mysql
+
+  wordpress:
+    image: wordpress:latest
+    depends_on:
+      - db
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:80"   # reachable from this machine only
+    environment:
+      WORDPRESS_DB_HOST: db
+      WORDPRESS_DB_USER: wp
+      WORDPRESS_DB_PASSWORD: wp-dev-only
+      WORDPRESS_DB_NAME: wordpress
+      # 'local' (not 'development') is what lets Application Passwords work over plain HTTP
+      WORDPRESS_CONFIG_EXTRA: |
+        define('WP_ENVIRONMENT_TYPE', 'local');
+    volumes:
+      - wp_data:/var/www/html
+
+volumes:
+  db_data:
+  wp_data:

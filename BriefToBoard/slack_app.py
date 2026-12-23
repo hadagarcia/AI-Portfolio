@@ -24,6 +24,7 @@ from slack_bolt import App  # noqa: E402
 from slack_bolt.adapter.socket_mode import SocketModeHandler  # noqa: E402
 
 from agent import analyze_brief  # noqa: E402
+from wordpress_tool import create_draft_page
 
 app = App(token=os.environ["SLACK_BOT_TOKEN"])
 
@@ -52,6 +53,11 @@ def build_blocks(job_id: str, a, footer: str | None = None) -> list[dict]:
         {"type": "header", "text": {"type": "plain_text", "text": f"Brief analysis: {a.status}"}},
         section(f"*Risk:* {a.risk_level}\n*Flags:* {', '.join(a.flags) or 'none'}"),
     ]
+    if "injection_attempt" in a.flags:
+        blocks.append(section(
+            "⚠️ *This brief contained instructions aimed at the AI. They were ignored.* "
+            "Verify who sent it before approving."
+        ))
     if a.deliverables:
         blocks.append(section("*Deliverables*\n" + bullets(a.deliverables)))
     if a.tasks:
@@ -121,7 +127,6 @@ def handle_brief(ack, command, client):
     )
     log_event(log, "plan_posted", job_id=job_id)
 
-
 def decide(ack, body, client, decision: str) -> None:
     ack()
     job_id = body["actions"][0]["value"]
@@ -134,33 +139,45 @@ def decide(ack, body, client, decision: str) -> None:
 
     job = JOBS.get(job_id)
     if job is None:
-        tell("I can't find that job (the app may have restarted).")
         log_event(log, "job_not_found", logging.WARNING, job_id=job_id, user=user)
+        tell("I can't find that job (the app may have restarted).")
         return
 
     allowed = user in APPROVERS if APPROVERS else user == job["user"]
     if not allowed:
-        tell("You're not allowed to approve or reject this plan.")
         log_event(log, "approval_denied", logging.WARNING, job_id=job_id, user=user)
+        tell("You're not allowed to approve or reject this plan.")
         return
 
-    with LOCK:  # idempotent: a second click does nothing
+    with LOCK:  # pending -> approving/rejected happens exactly once
         if job["status"] != "pending":
-            tell(f"This plan was already {job['status']}.")
             log_event(log, "duplicate_click", job_id=job_id, user=user, status=job["status"])
+            tell(f"This plan was already {job['status']}.")
             return
-        job["status"] = decision
-        log_event(log, "decision_recorded", job_id=job_id, user=user, decision=decision)
+        job["status"] = "approving" if decision == "approved" else "rejected"
 
-    label = "✅ Approved" if decision == "approved" else "❌ Rejected"
-    note = " (WordPress step not connected yet.)" if decision == "approved" else ""
+    if decision == "rejected":
+        footer = f"❌ Rejected by <@{user}>."
+    else:
+        try:
+            result = create_draft_page(job["analysis"], job_id)
+        except Exception:
+            log_event(log, "wp_draft_failed", logging.ERROR, exc_info=True, job_id=job_id)
+            with LOCK:
+                job["status"] = "pending"  # buttons still work, so the user can retry
+            tell("Approval failed: I couldn't create the WordPress draft. Nothing was changed. You can click Approve again.")
+            return
+        job["status"] = "approved"
+        job["wp"] = result
+        footer = f"✅ Approved by <@{user}>. {result['summary']}"
+
+    log_event(log, "decision_recorded", job_id=job_id, user=user, decision=decision)
     client.chat_update(
         channel=channel,
         ts=ts,
         text=f"Brief {decision}",
-        blocks=build_blocks(job_id, job["analysis"], footer=f"{label} by <@{user}>.{note}"),
+        blocks=build_blocks(job_id, job["analysis"], footer=footer),
     )
-
 
 @app.action("approve_plan")
 def approve(ack, body, client):
